@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import mermaid from "mermaid";
 import { useT } from "../lib/i18n";
 import { normalizeMermaidSource } from "../lib/markdown";
-import { fitMermaidSvg, stripMermaidViewportLock } from "../lib/mermaidSvg";
+import { fitMermaidSvg, shouldRefitForResize, stripMermaidViewportLock } from "../lib/mermaidSvg";
 import { readTheme } from "../lib/theme";
 
 const mermaidSize = { useMaxWidth: false as const };
@@ -30,6 +30,9 @@ mermaid.initialize(mermaidConfig("default"));
 
 let mermaidId = 0;
 
+/** Stable empty markup so React will not rewrite children we fit in-place. */
+const OWNED_HTML = { __html: "" };
+
 interface Props {
   code: string;
 }
@@ -43,8 +46,8 @@ export default function MermaidDiagram({ code }: Props) {
   const t = useT();
   const [error, setError] = useState("");
   const [svg, setSvg] = useState("");
-  const [lightboxSvg, setLightboxSvg] = useState("");
   const [zoomed, setZoomed] = useState(false);
+  const [zoomHtml, setZoomHtml] = useState("");
   const bodyRef = useRef<HTMLDivElement>(null);
   // Mermaid bakes colors into the SVG at render time, so a theme switch needs a
   // full re-render rather than a CSS variable change.
@@ -80,33 +83,45 @@ export default function MermaidDiagram({ code }: Props) {
 
   useLayoutEffect(() => {
     const container = bodyRef.current;
-    if (!container || !svg) {
-      setLightboxSvg("");
-      return;
-    }
+    if (!container || !svg) return;
+
+    // React must not own this markup. `dangerouslySetInnerHTML={{ __html: svg }}`
+    // plus `setState(fitted.outerHTML)` re-commits the original tall canvas and
+    // wipes viewBox / aspect-ratio — the "empty shell, graph stuck to the top"
+    // loop (and Vite's ResizeObserver undelivered-notification warning).
+    container.innerHTML = svg;
 
     let cancelled = false;
-    const apply = () => {
+    let lastWidth = -1;
+    let roRaf = 0;
+
+    const apply = (force: boolean) => {
       if (cancelled) return;
       const el = container.querySelector("svg");
       if (!el) return;
+      const width = container.clientWidth;
+      if (!force && !shouldRefitForResize(lastWidth, width)) return;
+      lastWidth = width;
       // First layout often reports the tall mermaid canvas; retry after
       // foreignObject / font metrics settle so a shallow LR chart can crop.
-      fitMermaidSvg(el, container.clientWidth);
-      setLightboxSvg(el.outerHTML);
+      fitMermaidSvg(el, width);
     };
 
-    apply();
-    const raf = requestAnimationFrame(() => {
-      apply();
-      requestAnimationFrame(apply);
+    apply(true);
+    const boot = requestAnimationFrame(() => {
+      apply(true);
+      requestAnimationFrame(() => apply(true));
     });
-    void document.fonts?.ready.then(apply);
-    const ro = new ResizeObserver(apply);
+    void document.fonts?.ready.then(() => apply(true));
+    const ro = new ResizeObserver(() => {
+      if (roRaf) cancelAnimationFrame(roRaf);
+      roRaf = requestAnimationFrame(() => apply(false));
+    });
     ro.observe(container);
     return () => {
       cancelled = true;
-      cancelAnimationFrame(raf);
+      cancelAnimationFrame(boot);
+      if (roRaf) cancelAnimationFrame(roRaf);
       ro.disconnect();
     };
   }, [svg]);
@@ -134,15 +149,21 @@ export default function MermaidDiagram({ code }: Props) {
     return <div className="rs-diagram-loading">{t("图表加载中…", "Loading diagram…")}</div>;
   }
 
+  function openZoom() {
+    const el = bodyRef.current?.querySelector("svg");
+    setZoomHtml(el?.outerHTML || svg);
+    setZoomed(true);
+  }
+
   return (
     <>
       <figure className="rs-diagram">
         <div
           ref={bodyRef}
           className="rs-diagram-body"
-          dangerouslySetInnerHTML={{ __html: svg }}
+          dangerouslySetInnerHTML={OWNED_HTML}
         />
-        <button type="button" className="rs-diagram-zoom" onClick={() => setZoomed(true)}>
+        <button type="button" className="rs-diagram-zoom" onClick={openZoom}>
           {t("放大", "Zoom")}
         </button>
       </figure>
@@ -152,7 +173,7 @@ export default function MermaidDiagram({ code }: Props) {
           <div
             className="rs-lightbox-inner"
             onClick={(e) => e.stopPropagation()}
-            dangerouslySetInnerHTML={{ __html: lightboxSvg || svg }}
+            dangerouslySetInnerHTML={{ __html: zoomHtml || svg }}
           />
           <button type="button" className="rs-lightbox-close" onClick={() => setZoomed(false)}>
             {t("关闭 (esc)", "Close (esc)")}

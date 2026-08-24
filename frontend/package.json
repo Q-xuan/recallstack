@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "node --experimental-strip-types --test tests/mermaidSvg.test.mjs"
+    "test": "node --experimental-strip-types --test tests/*.test.mjs"
   },
   "keywords": [],
   "author": "",

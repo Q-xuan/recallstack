@@ -37,7 +37,21 @@ const MERMAID_PAINT_SELECTOR = [
   "foreignObject",
 ].join(",");
 
+/**
+ * Parent groups whose getBBox already includes child translates. Prefer these
+ * so we do not union each `.node`'s local (untransformed) box.
+ */
+const MERMAID_GROUP_SELECTOR = [".nodes", ".edgePaths", ".edgeLabels", ".clusters"].join(",");
+
+/** Mermaid's original canvas, kept so a too-early crop can still be judged. */
+export const MERMAID_ORIGIN_VIEWBOX = "data-mermaid-origin-viewbox";
+
+/** A single node on a wide LR canvas is well below this share of canvas width. */
+export const MERMAID_SETTLED_WIDTH_RATIO = 0.4;
+
 export type MermaidBox = { x: number; y: number; w: number; h: number };
+
+type SvgMatrix = { a: number; b: number; c: number; d: number; e: number; f: number };
 
 export function stripMermaidViewportLock(svg: string): string {
   return svg.replace(SVG_OPEN_RE, (_match, attrs: string) => {
@@ -92,6 +106,27 @@ export function viewBoxNeedsCrop(
   return next.w < viewBox.w - 1 || next.h < viewBox.h - 1;
 }
 
+export function viewBoxNeedsExpand(
+  viewBox: MermaidBox,
+  content: MermaidBox,
+  pad = VIEWBOX_PAD,
+): boolean {
+  const next = paddedContentBox(content, pad);
+  return next.w > viewBox.w + 1 || next.h > viewBox.h + 1;
+}
+
+/**
+ * First paint often reports one node's local box (~150px) on mermaid's wide
+ * canvas (~1400px). Do not lock that crop; later retries will see the chain.
+ */
+export function mermaidMeasureLooksSettled(origin: MermaidBox, content: MermaidBox): boolean {
+  return origin.w > 0 && content.w >= origin.w * MERMAID_SETTLED_WIDTH_RATIO;
+}
+
+export function mermaidBoxesOverlap(a: MermaidBox, b: MermaidBox): boolean {
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
 export function mermaidShouldScroll(
   boxW: number,
   boxH: number,
@@ -110,7 +145,148 @@ function isFullBleedRect(el: Element, viewBox: MermaidBox): boolean {
   return Number.isFinite(w) && Number.isFinite(h) && w >= viewBox.w * 0.95 && h >= viewBox.h * 0.95;
 }
 
-function unionGraphicsBox(nodes: ArrayLike<Element>): MermaidBox | null {
+function readMatrix(raw: unknown): SvgMatrix | null {
+  if (!raw || typeof raw !== "object") return null;
+  const m = raw as SvgMatrix;
+  if (![m.a, m.b, m.c, m.d, m.e, m.f].every(Number.isFinite)) return null;
+  return m;
+}
+
+function invertSvgMatrix(m: SvgMatrix): SvgMatrix | null {
+  const det = m.a * m.d - m.b * m.c;
+  if (!det) return null;
+  return {
+    a: m.d / det,
+    b: -m.b / det,
+    c: -m.c / det,
+    d: m.a / det,
+    e: (m.c * m.f - m.d * m.e) / det,
+    f: (m.b * m.e - m.a * m.f) / det,
+  };
+}
+
+function multiplySvgMatrix(m1: SvgMatrix, m2: SvgMatrix): SvgMatrix {
+  return {
+    a: m1.a * m2.a + m1.c * m2.b,
+    b: m1.b * m2.a + m1.d * m2.b,
+    c: m1.a * m2.c + m1.c * m2.d,
+    d: m1.b * m2.c + m1.d * m2.d,
+    e: m1.a * m2.e + m1.c * m2.f + m1.e,
+    f: m1.b * m2.e + m1.d * m2.f + m1.f,
+  };
+}
+
+function applySvgMatrix(m: SvgMatrix, x: number, y: number): { x: number; y: number } {
+  return { x: m.a * x + m.c * y + m.e, y: m.b * x + m.d * y + m.f };
+}
+
+const TRANSLATE_RE =
+  /translate\(\s*([-+]?\d*\.?\d+(?:e[-+]?\d+)?)\s*(?:[,\s]\s*([-+]?\d*\.?\d+(?:e[-+]?\d+)?))?\s*\)/i;
+const MATRIX_RE =
+  /matrix\(\s*([-+]?\d*\.?\d+(?:e[-+]?\d+)?)[,\s]+([-+]?\d*\.?\d+(?:e[-+]?\d+)?)[,\s]+([-+]?\d*\.?\d+(?:e[-+]?\d+)?)[,\s]+([-+]?\d*\.?\d+(?:e[-+]?\d+)?)[,\s]+([-+]?\d*\.?\d+(?:e[-+]?\d+)?)[,\s]+([-+]?\d*\.?\d+(?:e[-+]?\d+)?)\s*\)/i;
+
+const IDENTITY_MATRIX: SvgMatrix = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
+
+function isIdentityMatrix(m: SvgMatrix): boolean {
+  return m.a === 1 && m.b === 0 && m.c === 0 && m.d === 1 && m.e === 0 && m.f === 0;
+}
+
+export function parseTransformAttr(raw: string | null): SvgMatrix {
+  if (!raw) return { ...IDENTITY_MATRIX };
+  const matrix = MATRIX_RE.exec(raw);
+  if (matrix) {
+    return {
+      a: Number(matrix[1]),
+      b: Number(matrix[2]),
+      c: Number(matrix[3]),
+      d: Number(matrix[4]),
+      e: Number(matrix[5]),
+      f: Number(matrix[6]),
+    };
+  }
+  let acc = { ...IDENTITY_MATRIX };
+  const re = new RegExp(TRANSLATE_RE.source, "gi");
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(raw))) {
+    acc = multiplySvgMatrix(acc, {
+      a: 1,
+      b: 0,
+      c: 0,
+      d: 1,
+      e: Number(match[1]),
+      f: Number(match[2] || 0),
+    });
+  }
+  return acc;
+}
+
+function readTransformAttr(el: Element): string | null {
+  return typeof el.getAttribute === "function" ? el.getAttribute("transform") : null;
+}
+
+/**
+ * Walk `transform` attributes up to the SVG root. This stays in user space
+ * and does not change when we crop viewBox — unlike getCTM(), which bakes
+ * the current viewport in and poisons the next fit.
+ */
+export function transformFromAncestors(el: Element, stop: Element): SvgMatrix {
+  const chain: Element[] = [];
+  let cur: Element | null = el;
+  while (cur && cur !== stop) {
+    chain.push(cur);
+    cur = cur.parentElement;
+  }
+  let acc = { ...IDENTITY_MATRIX };
+  for (let i = chain.length - 1; i >= 0; i -= 1) {
+    acc = multiplySvgMatrix(acc, parseTransformAttr(readTransformAttr(chain[i])));
+  }
+  return acc;
+}
+
+function mapBox(toSvg: SvgMatrix, box: { x: number; y: number; width: number; height: number }): MermaidBox {
+  const corners = [
+    applySvgMatrix(toSvg, box.x, box.y),
+    applySvgMatrix(toSvg, box.x + box.width, box.y),
+    applySvgMatrix(toSvg, box.x, box.y + box.height),
+    applySvgMatrix(toSvg, box.x + box.width, box.y + box.height),
+  ];
+  const xs = corners.map((p) => p.x);
+  const ys = corners.map((p) => p.y);
+  return {
+    x: Math.min(...xs),
+    y: Math.min(...ys),
+    w: Math.max(...xs) - Math.min(...xs),
+    h: Math.max(...ys) - Math.min(...ys),
+  };
+}
+
+/**
+ * `SVGGraphicsElement.getBBox()` is local — mermaid nodes sit on
+ * `transform="translate(x,y)"`, so a naive union stacks every node at the
+ * origin and looks like a single box (~200×80). Prefer transform attributes
+ * (viewBox-stable); fall back to CTM for mocks / odd SVG.
+ */
+export function localBoxInSvgSpace(
+  el: SVGGraphicsElement,
+  svg: SVGSVGElement,
+  box: { x: number; y: number; width: number; height: number },
+): MermaidBox {
+  const fromAttr = transformFromAncestors(el, svg);
+  if (!isIdentityMatrix(fromAttr)) {
+    return mapBox(fromAttr, box);
+  }
+
+  const elCtm = readMatrix(typeof el.getCTM === "function" ? el.getCTM() : null);
+  const svgCtm = readMatrix(typeof svg.getScreenCTM === "function" ? svg.getScreenCTM() : null);
+  if (elCtm && svgCtm) {
+    const inverse = invertSvgMatrix(svgCtm);
+    if (inverse) return mapBox(multiplySvgMatrix(inverse, elCtm), box);
+  }
+
+  return { x: box.x, y: box.y, w: box.width, h: box.height };
+}
+
+function unionGraphicsBox(nodes: ArrayLike<Element>, svg: SVGSVGElement): MermaidBox | null {
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
@@ -122,11 +298,12 @@ function unionGraphicsBox(nodes: ArrayLike<Element>): MermaidBox | null {
     try {
       const b = el.getBBox();
       if (!(b.width > 0 || b.height > 0)) continue;
+      const mapped = localBoxInSvgSpace(el, svg, b);
       found = true;
-      minX = Math.min(minX, b.x);
-      minY = Math.min(minY, b.y);
-      maxX = Math.max(maxX, b.x + b.width);
-      maxY = Math.max(maxY, b.y + b.height);
+      minX = Math.min(minX, mapped.x);
+      minY = Math.min(minY, mapped.y);
+      maxX = Math.max(maxX, mapped.x + mapped.w);
+      maxY = Math.max(maxY, mapped.y + mapped.h);
     } catch {
       // Not in the document yet.
     }
@@ -148,7 +325,7 @@ function measureWithoutFullBleed(svg: SVGSVGElement): MermaidBox | null {
     if (viewBox && isFullBleedRect(child, viewBox)) continue;
     usable.push(child);
   }
-  return usable.length ? unionGraphicsBox(usable) : null;
+  return usable.length ? unionGraphicsBox(usable, svg) : null;
 }
 
 /**
@@ -157,8 +334,26 @@ function measureWithoutFullBleed(svg: SVGSVGElement): MermaidBox | null {
  */
 export function measureMermaidContent(svg: SVGSVGElement): MermaidBox | null {
   try {
+    const nodesGroup = svg.querySelector(".nodes");
+    if (nodesGroup) {
+      const justNodes = unionGraphicsBox([nodesGroup], svg);
+      if (justNodes && justNodes.w > 0 && justNodes.h > 0) return justNodes;
+    }
+  } catch {
+    // querySelectorAll may be mocked without CSS support.
+  }
+
+  try {
+    const groups = svg.querySelectorAll(MERMAID_GROUP_SELECTOR);
+    const grouped = groups && groups.length ? unionGraphicsBox(groups, svg) : null;
+    if (grouped && grouped.w > 0 && grouped.h > 0) return grouped;
+  } catch {
+    // querySelectorAll may be mocked without CSS support.
+  }
+
+  try {
     const painted = svg.querySelectorAll(MERMAID_PAINT_SELECTOR);
-    const ink = painted && painted.length ? unionGraphicsBox(painted) : null;
+    const ink = painted && painted.length ? unionGraphicsBox(painted, svg) : null;
     if (ink && ink.w > 0 && ink.h > 0) return ink;
   } catch {
     // querySelectorAll may be mocked without CSS support.
@@ -188,7 +383,12 @@ export function measureMermaidContent(svg: SVGSVGElement): MermaidBox | null {
  * viewBox), so the viewer can retry after fonts / foreignObject layout.
  */
 export function fitMermaidSvg(svg: SVGSVGElement, containerWidth: number): boolean {
+  if (!svg.getAttribute(MERMAID_ORIGIN_VIEWBOX)) {
+    const raw = svg.getAttribute("viewBox");
+    if (raw) svg.setAttribute(MERMAID_ORIGIN_VIEWBOX, raw);
+  }
   const viewBox = parseViewBox(svg);
+  const origin = parseViewBoxAttr(svg.getAttribute(MERMAID_ORIGIN_VIEWBOX)) || viewBox;
   const content = measureMermaidContent(svg);
   let boxW = 0;
   let boxH = 0;
@@ -196,12 +396,24 @@ export function fitMermaidSvg(svg: SVGSVGElement, containerWidth: number): boole
 
   if (content && content.w > 0 && content.h > 0) {
     const next = paddedContentBox(content);
-    if (!viewBox || viewBoxNeedsCrop(viewBox, content)) {
-      svg.setAttribute("viewBox", `${next.x} ${next.y} ${next.w} ${next.h}`);
+    const settled = !origin || mermaidMeasureLooksSettled(origin, content);
+    if (settled) {
+      let crop = next;
+      // A poisoned union (edgeLabels / getCTM leftovers) can keep the right
+      // size but sit hundreds of units outside mermaid's canvas.
+      if (origin && !mermaidBoxesOverlap(next, origin)) {
+        crop = { x: origin.x, y: origin.y, w: next.w, h: next.h };
+      }
+      if (!viewBox || viewBoxNeedsCrop(viewBox, content) || viewBoxNeedsExpand(viewBox, content) || crop !== next) {
+        svg.setAttribute("viewBox", `${crop.x} ${crop.y} ${crop.w} ${crop.h}`);
+      }
+      boxW = crop.w;
+      boxH = crop.h;
+      fromContent = true;
+    } else if (viewBox) {
+      boxW = viewBox.w;
+      boxH = viewBox.h;
     }
-    boxW = next.w;
-    boxH = next.h;
-    fromContent = true;
   } else if (viewBox) {
     boxW = viewBox.w;
     boxH = viewBox.h;
@@ -230,4 +442,14 @@ export function fitMermaidSvg(svg: SVGSVGElement, containerWidth: number): boole
   }
 
   return fromContent;
+}
+
+/**
+ * ResizeObserver also fires when our own crop changes figure height.
+ * Re-fit only when the article column width actually changed; otherwise
+ * the callback fights the layout and browsers log
+ * "ResizeObserver loop completed with undelivered notifications."
+ */
+export function shouldRefitForResize(lastWidth: number, nextWidth: number): boolean {
+  return nextWidth > 0 && nextWidth !== lastWidth;
 }
