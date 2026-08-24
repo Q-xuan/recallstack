@@ -6,6 +6,7 @@ import {
   MERMAID_ORIGIN_VIEWBOX,
   VIEWBOX_PAD,
   fitMermaidSvg,
+  mermaidBoxesOverlap,
   mermaidMeasureLooksSettled,
   mermaidShouldScroll,
   paddedContentBox,
@@ -74,7 +75,12 @@ function mockSvg({ viewBox, bbox, nodes = [] }) {
     querySelectorAll() {
       return nodes;
     },
-    querySelector() {
+    querySelector(sel) {
+      // Real mermaid has a `.nodes` parent group. Tests pass painted `.node`
+      // elements via `nodes`; do not treat the first one as that group.
+      if (sel === ".nodes" || (typeof sel === "string" && sel.startsWith(":scope"))) {
+        return null;
+      }
       return nodes[0] ?? null;
     },
   };
@@ -135,6 +141,22 @@ describe("mermaidMeasureLooksSettled", () => {
   it("accepts a chain that already spans most of the canvas width", () => {
     assert.equal(
       mermaidMeasureLooksSettled({ x: 0, y: 0, w: 1400, h: 420 }, { x: 12, y: 10, w: 1360, h: 70 }),
+      true,
+    );
+  });
+});
+
+describe("mermaidBoxesOverlap", () => {
+  it("detects a poisoned crop that sits outside mermaid's canvas", () => {
+    assert.equal(
+      mermaidBoxesOverlap(
+        { x: -811, y: -326, w: 1330, h: 78 },
+        { x: 0, y: 0, w: 1400, h: 420 },
+      ),
+      false,
+    );
+    assert.equal(
+      mermaidBoxesOverlap({ x: 0, y: 0, w: 1330, h: 78 }, { x: 0, y: 0, w: 1400, h: 420 }),
       true,
     );
   });
@@ -244,6 +266,22 @@ describe("fitMermaidSvg", () => {
     assert.ok(next);
     assert.ok(next.w > 600);
     assert.ok(next.y > -80 && next.y < 40, "must stay in SVG user space, not a getCTM-shifted y");
+    assert.ok(next.h < 120);
+  });
+
+  it("snaps a poisoned off-canvas crop back onto mermaid's origin", () => {
+    const nodes = [{ getBBox: () => ({ x: -811, y: -326, width: 1330, height: 54 }) }];
+    const svg = mockSvg({
+      viewBox: "0 0 1400 420",
+      bbox: { x: 0, y: 0, width: 1400, height: 420 },
+      nodes,
+    });
+    fitMermaidSvg(svg, 720);
+    const next = parseViewBoxAttr(svg.getAttribute("viewBox"));
+    assert.ok(next);
+    assert.equal(next.x, 0);
+    assert.equal(next.y, 0);
+    assert.ok(next.w > 1200);
     assert.ok(next.h < 120);
   });
 });

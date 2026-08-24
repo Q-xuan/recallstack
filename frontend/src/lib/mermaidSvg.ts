@@ -123,6 +123,10 @@ export function mermaidMeasureLooksSettled(origin: MermaidBox, content: MermaidB
   return origin.w > 0 && content.w >= origin.w * MERMAID_SETTLED_WIDTH_RATIO;
 }
 
+export function mermaidBoxesOverlap(a: MermaidBox, b: MermaidBox): boolean {
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
 export function mermaidShouldScroll(
   boxW: number,
   boxH: number,
@@ -330,6 +334,16 @@ function measureWithoutFullBleed(svg: SVGSVGElement): MermaidBox | null {
  */
 export function measureMermaidContent(svg: SVGSVGElement): MermaidBox | null {
   try {
+    const nodesGroup = svg.querySelector(".nodes");
+    if (nodesGroup) {
+      const justNodes = unionGraphicsBox([nodesGroup], svg);
+      if (justNodes && justNodes.w > 0 && justNodes.h > 0) return justNodes;
+    }
+  } catch {
+    // querySelectorAll may be mocked without CSS support.
+  }
+
+  try {
     const groups = svg.querySelectorAll(MERMAID_GROUP_SELECTOR);
     const grouped = groups && groups.length ? unionGraphicsBox(groups, svg) : null;
     if (grouped && grouped.w > 0 && grouped.h > 0) return grouped;
@@ -384,11 +398,17 @@ export function fitMermaidSvg(svg: SVGSVGElement, containerWidth: number): boole
     const next = paddedContentBox(content);
     const settled = !origin || mermaidMeasureLooksSettled(origin, content);
     if (settled) {
-      if (!viewBox || viewBoxNeedsCrop(viewBox, content) || viewBoxNeedsExpand(viewBox, content)) {
-        svg.setAttribute("viewBox", `${next.x} ${next.y} ${next.w} ${next.h}`);
+      let crop = next;
+      // A poisoned union (edgeLabels / getCTM leftovers) can keep the right
+      // size but sit hundreds of units outside mermaid's canvas.
+      if (origin && !mermaidBoxesOverlap(next, origin)) {
+        crop = { x: origin.x, y: origin.y, w: next.w, h: next.h };
       }
-      boxW = next.w;
-      boxH = next.h;
+      if (!viewBox || viewBoxNeedsCrop(viewBox, content) || viewBoxNeedsExpand(viewBox, content) || crop !== next) {
+        svg.setAttribute("viewBox", `${crop.x} ${crop.y} ${crop.w} ${crop.h}`);
+      }
+      boxW = crop.w;
+      boxH = crop.h;
       fromContent = true;
     } else if (viewBox) {
       boxW = viewBox.w;
