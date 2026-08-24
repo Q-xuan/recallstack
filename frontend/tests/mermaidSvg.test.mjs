@@ -3,15 +3,26 @@ import { describe, it } from "node:test";
 
 import {
   MERMAID_MIN_READABLE_HEIGHT,
+  MERMAID_ORIGIN_VIEWBOX,
   VIEWBOX_PAD,
   fitMermaidSvg,
+  mermaidMeasureLooksSettled,
   mermaidShouldScroll,
   paddedContentBox,
   parseViewBoxAttr,
   shouldRefitForResize,
   stripMermaidViewportLock,
   viewBoxNeedsCrop,
+  viewBoxNeedsExpand,
 } from "../src/lib/mermaidSvg.ts";
+
+function identityCtm() {
+  return { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
+}
+
+function translateCtm(e, f) {
+  return { a: 1, b: 0, c: 0, d: 1, e, f };
+}
 
 function mockSvg({ viewBox, bbox, nodes = [] }) {
   const attrs = viewBox ? { viewBox } : {};
@@ -113,6 +124,31 @@ describe("mermaidShouldScroll", () => {
   });
 });
 
+describe("mermaidMeasureLooksSettled", () => {
+  it("rejects a single local node on mermaid's wide LR canvas", () => {
+    assert.equal(
+      mermaidMeasureLooksSettled({ x: 0, y: 0, w: 1400, h: 420 }, { x: -70, y: -27, w: 150, h: 54 }),
+      false,
+    );
+  });
+
+  it("accepts a chain that already spans most of the canvas width", () => {
+    assert.equal(
+      mermaidMeasureLooksSettled({ x: 0, y: 0, w: 1400, h: 420 }, { x: 12, y: 10, w: 1360, h: 70 }),
+      true,
+    );
+  });
+});
+
+describe("viewBoxNeedsExpand", () => {
+  it("expands when a later measure is wider than an early one-node crop", () => {
+    assert.equal(
+      viewBoxNeedsExpand({ x: -90, y: -39, w: 198, h: 78 }, { x: 10, y: 10, w: 1200, h: 54 }),
+      true,
+    );
+  });
+});
+
 describe("fitMermaidSvg", () => {
   it("crops leftover viewBox height and hugs painted LR content", () => {
     const nodes = [
@@ -153,6 +189,39 @@ describe("fitMermaidSvg", () => {
     const box = paddedContentBox({ x: 0, y: 0, w: 2400, h: 72 });
     assert.equal(svg.getAttribute("width"), String(Math.ceil(box.w)));
     assert.equal(svg.style.maxWidth, "none");
+  });
+
+  it("does not lock a one-node local box onto mermaid's wide canvas", () => {
+    const nodes = [{ getBBox: () => ({ x: -70, y: -27, width: 140, height: 54 }) }];
+    const svg = mockSvg({
+      viewBox: "0 0 1400 420",
+      bbox: { x: 0, y: 0, width: 1400, height: 420 },
+      nodes,
+    });
+    const fitted = fitMermaidSvg(svg, 720);
+    assert.equal(fitted, false);
+    assert.equal(svg.getAttribute("viewBox"), "0 0 1400 420");
+    assert.equal(svg.getAttribute(MERMAID_ORIGIN_VIEWBOX), "0 0 1400 420");
+  });
+
+  it("maps local node bboxes through translate CTM so an LR chain is not one box", () => {
+    const nodes = [80, 320, 560].map((tx) => ({
+      getBBox: () => ({ x: -70, y: -27, width: 140, height: 54 }),
+      getCTM: () => translateCtm(tx, 40),
+    }));
+    const svg = mockSvg({
+      viewBox: "0 0 800 400",
+      bbox: { x: 0, y: 0, width: 800, height: 400 },
+      nodes,
+    });
+    svg.getScreenCTM = () => identityCtm();
+    const fitted = fitMermaidSvg(svg, 720);
+    assert.equal(fitted, true);
+    const next = parseViewBoxAttr(svg.getAttribute("viewBox"));
+    assert.ok(next);
+    assert.ok(next.w > 600, "chain width must include every translated node");
+    assert.ok(next.h < 120, "must crop mermaid's tall canvas");
+    assert.equal(svg.style.aspectRatio, `${next.w} / ${next.h}`);
   });
 });
 
