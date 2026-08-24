@@ -4,13 +4,16 @@
  * box that has `max-height`, the SVG viewport becomes a tall empty shell
  * while the nodes stay at their natural size in the corner.
  *
- * These helpers strip that lock and, once the SVG is in the layout, crop
- * the viewBox to the painted content so the figure hugs the diagram.
+ * These helpers strip that lock and size the figure from mermaid's canvas.
  *
- * Shallow `flowchart LR` charts are the usual leftover-shell case: mermaid
- * keeps a tall viewBox (or a full-bleed background rect that makes
- * `svg.getBBox()` match it). Crop on any leftover slack, not a 15% threshold,
- * and measure painted nodes/edges when the root bbox is just the canvas.
+ * Shallow `flowchart LR` (one-row call path, mermaid-native ~1309×70):
+ * keep mermaid's original viewBox. Painted getBBox / transform unions on
+ * mermaid 11 + Chinese `foreignObject` rewrite that coordinate system —
+ * content drops to the bottom of a tall box, or the right node is clipped.
+ *
+ * Deep charts (sequence / tall graphs) may still crop leftover slack once
+ * the origin viewBox itself is tall. That path must not run for a shallow
+ * strip: the gate is mermaid's own viewBox height, not painted ink.
  */
 
 const SVG_OPEN_RE = /<svg\b([^>]*)>/i;
@@ -107,9 +110,9 @@ export function paddedContentBox(box: MermaidBox, pad = VIEWBOX_PAD): MermaidBox
 }
 
 /**
- * Crop whenever mermaid's canvas is larger than the ink, including the
- * common "wide LR strip on a tall viewBox" leftover (far below the old 15%
- * slack gate, which left shallow charts sitting on an empty shell).
+ * Deep-chart helper only. `fitMermaidSvg` must not apply this to a shallow
+ * mermaid-native strip (~1309×70): painted slack on mermaid 11 + Chinese
+ * foreignObject is not a leftover canvas, and cropping it clips the chain.
  */
 export function viewBoxNeedsCrop(
   viewBox: MermaidBox,
@@ -395,10 +398,55 @@ export function measureMermaidContent(svg: SVGSVGElement): MermaidBox | null {
 }
 
 /**
- * Crop leftover viewBox slack and pick a width: fill the article column
- * for shallow LR strips and any chart that stays usable at column width;
- * keep natural width only for deep ultra-wide figures (sequence / giant
- * graph) that would crush when shrunk.
+ * One-row mermaid canvas (flowchart LR call path). Gate on mermaid's own
+ * viewBox height — not painted getBBox — so a 7-node Chinese chain that
+ * already ships as ~1309×70 never enters the crop path.
+ */
+export function isShallowMermaidStrip(box: MermaidBox | null | undefined): boolean {
+  return !!box && box.h > 0 && box.h <= MERMAID_SHALLOW_STRIP_MAX_HEIGHT;
+}
+
+function applyMermaidViewport(
+  svg: SVGSVGElement,
+  boxW: number,
+  boxH: number,
+  containerWidth: number,
+): void {
+  svg.removeAttribute("height");
+  svg.style.removeProperty("max-width");
+  svg.style.removeProperty("max-height");
+  svg.style.removeProperty("width");
+  svg.style.removeProperty("height");
+  svg.style.height = "auto";
+  svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
+
+  if (boxW > 0 && boxH > 0) {
+    svg.style.aspectRatio = `${boxW} / ${boxH}`;
+  }
+
+  if (mermaidShouldScroll(boxW, boxH, containerWidth)) {
+    svg.setAttribute("width", String(Math.ceil(boxW)));
+    svg.style.maxWidth = "none";
+  } else {
+    svg.setAttribute("width", "100%");
+    svg.style.maxWidth = "100%";
+  }
+}
+
+function restoreOriginViewBox(svg: SVGSVGElement, originRaw: string | null): void {
+  if (originRaw && svg.getAttribute("viewBox") !== originRaw) {
+    svg.setAttribute("viewBox", originRaw);
+  }
+}
+
+/**
+ * Size the SVG to the article column.
+ *
+ * Shallow LR: keep mermaid's original viewBox, width 100%, height auto,
+ * aspect-ratio from that viewBox. Do not crop.
+ *
+ * Deep sequence / tall graphs: crop leftover slack from painted content
+ * and keep natural width only when shrinking would crush the ink.
  *
  * Returns true when the size came from painted content (not only the canvas
  * viewBox), so the viewer can retry after fonts / foreignObject layout.
@@ -408,8 +456,19 @@ export function fitMermaidSvg(svg: SVGSVGElement, containerWidth: number): boole
     const raw = svg.getAttribute("viewBox");
     if (raw) svg.setAttribute(MERMAID_ORIGIN_VIEWBOX, raw);
   }
+  const originRaw = svg.getAttribute(MERMAID_ORIGIN_VIEWBOX);
   const viewBox = parseViewBox(svg);
-  const origin = parseViewBoxAttr(svg.getAttribute(MERMAID_ORIGIN_VIEWBOX)) || viewBox;
+  const origin = parseViewBoxAttr(originRaw) || viewBox;
+
+  // Shallow flowchart LR. Mermaid 11 already emits a tight canvas
+  // (~1309×70). Painted bbox / transform union has repeatedly rewritten
+  // that into a tall, clipped coordinate system.
+  if (origin && isShallowMermaidStrip(origin)) {
+    restoreOriginViewBox(svg, originRaw);
+    applyMermaidViewport(svg, origin.w, origin.h, containerWidth);
+    return false;
+  }
+
   const content = measureMermaidContent(svg);
   let boxW = 0;
   let boxH = 0;
@@ -440,28 +499,7 @@ export function fitMermaidSvg(svg: SVGSVGElement, containerWidth: number): boole
     boxH = viewBox.h;
   }
 
-  svg.removeAttribute("height");
-  svg.style.removeProperty("max-width");
-  svg.style.removeProperty("max-height");
-  svg.style.removeProperty("width");
-  svg.style.removeProperty("height");
-  svg.style.height = "auto";
-  svg.setAttribute("preserveAspectRatio", "xMinYMin meet");
-
-  if (boxW > 0 && boxH > 0) {
-    svg.style.aspectRatio = `${boxW} / ${boxH}`;
-  }
-
-  const shouldScroll = mermaidShouldScroll(boxW, boxH, containerWidth);
-
-  if (shouldScroll) {
-    svg.setAttribute("width", String(Math.ceil(boxW)));
-    svg.style.maxWidth = "none";
-  } else {
-    svg.setAttribute("width", "100%");
-    svg.style.maxWidth = "100%";
-  }
-
+  applyMermaidViewport(svg, boxW, boxH, containerWidth);
   return fromContent;
 }
 

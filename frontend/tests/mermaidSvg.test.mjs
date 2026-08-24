@@ -8,6 +8,7 @@ import {
   MERMAID_ULTRA_WIDE_RATIO,
   VIEWBOX_PAD,
   fitMermaidSvg,
+  isShallowMermaidStrip,
   mermaidBoxesOverlap,
   mermaidMeasureLooksSettled,
   mermaidShouldScroll,
@@ -100,15 +101,27 @@ describe("stripMermaidViewportLock", () => {
   });
 });
 
-describe("viewBoxNeedsCrop", () => {
-  it("crops a tall canvas under a shallow LR strip (old 15% gate would miss modest slack)", () => {
-    const viewBox = { x: 0, y: 0, w: 1400, h: 200 };
-    const content = { x: 8, y: 8, w: 1360, h: 168 };
-    // 168+24=192, 200*0.85=170 → old code refused to crop; leftover shell.
-    assert.equal(viewBoxNeedsCrop(viewBox, content), true);
+describe("isShallowMermaidStrip", () => {
+  it("treats mermaid 11's 7-node Chinese LR canvas (~1309×70) as a strip", () => {
+    assert.equal(isShallowMermaidStrip({ x: 0, y: 0, w: 1309, h: 70 }), true);
+    assert.ok(70 <= MERMAID_SHALLOW_STRIP_MAX_HEIGHT);
   });
 
-  it("crops when mermaid viewBox is much taller than painted nodes", () => {
+  it("does not treat a sequence / tall graph as a strip", () => {
+    assert.equal(isShallowMermaidStrip({ x: 0, y: 0, w: 3200, h: 480 }), false);
+    assert.equal(isShallowMermaidStrip(null), false);
+  });
+});
+
+describe("viewBoxNeedsCrop", () => {
+  it("still reports slack on a deep leftover canvas (helper only; fit must not use this on a shallow origin)", () => {
+    const viewBox = { x: 0, y: 0, w: 1400, h: 200 };
+    const content = { x: 8, y: 8, w: 1360, h: 168 };
+    assert.equal(viewBoxNeedsCrop(viewBox, content), true);
+    assert.equal(isShallowMermaidStrip(viewBox), false, "200px is above the strip gate");
+  });
+
+  it("reports slack when a deep viewBox is much taller than painted nodes", () => {
     assert.equal(
       viewBoxNeedsCrop({ x: 0, y: 0, w: 1400, h: 420 }, { x: 10, y: 10, w: 1360, h: 70 }),
       true,
@@ -192,52 +205,91 @@ describe("viewBoxNeedsExpand", () => {
 });
 
 describe("fitMermaidSvg", () => {
-  it("crops leftover viewBox height and hugs painted LR content", () => {
+  it("keeps mermaid's native 1309×70 viewBox and fills the column (no crop)", () => {
+    // CLI 启动器 → … → Web 应用壳. Painted bbox on mermaid 11 + Chinese
+    // foreignObject is untrustworthy; cropping it put the chain at the
+    // bottom-left of a tall box and clipped the last node to「Web 后…」.
     const nodes = [
       {
-        getBBox: () => ({ x: 12, y: 10, width: 1360, height: 160 }),
+        getBBox: () => ({ x: 12, y: 8, width: 1280, height: 54 }),
       },
     ];
     const svg = mockSvg({
-      viewBox: "0 0 1400 420",
-      bbox: { x: 0, y: 0, width: 1400, height: 420 },
+      viewBox: "0 0 1309 70",
+      bbox: { x: 0, y: 0, width: 1309, height: 70 },
       nodes,
     });
-    const fitted = fitMermaidSvg(svg, 720);
-    assert.equal(fitted, true);
-    const next = parseViewBoxAttr(svg.getAttribute("viewBox"));
-    const expected = paddedContentBox({ x: 12, y: 10, w: 1360, h: 160 });
-    assert.ok(next);
-    assert.equal(next.w, expected.w);
-    assert.equal(next.h, expected.h);
-    assert.ok(next.h < 220, "shallow LR chart must not keep a tall canvas");
-    assert.equal(svg.getAttribute("width"), "100%");
-    assert.equal(svg.style.aspectRatio, `${expected.w} / ${expected.h}`);
-    assert.equal(svg.style.height, "auto");
-  });
-
-  it("fills a 7-node Chinese LR at column width (no overflow-x gutter)", () => {
-    const nodes = [
-      {
-        getBBox: () => ({ x: 12, y: 8, width: 1680, height: 62 }),
-      },
-    ];
-    const svg = mockSvg({
-      viewBox: "0 0 1720 400",
-      bbox: { x: 0, y: 0, width: 1720, height: 400 },
-      nodes,
-    });
-    const fitted = fitMermaidSvg(svg, 676);
-    assert.equal(fitted, true);
-    const next = parseViewBoxAttr(svg.getAttribute("viewBox"));
-    const expected = paddedContentBox({ x: 12, y: 8, w: 1680, h: 62 });
-    assert.ok(next);
-    assert.equal(next.w, expected.w);
-    assert.equal(next.h, expected.h);
-    assert.ok(next.h <= MERMAID_SHALLOW_STRIP_MAX_HEIGHT);
+    const fitted = fitMermaidSvg(svg, 730);
+    assert.equal(fitted, false, "size comes from mermaid's canvas, not painted ink");
+    assert.equal(svg.getAttribute("viewBox"), "0 0 1309 70");
+    assert.equal(svg.getAttribute(MERMAID_ORIGIN_VIEWBOX), "0 0 1309 70");
     assert.equal(svg.getAttribute("width"), "100%");
     assert.equal(svg.style.maxWidth, "100%");
-    assert.equal(svg.style.aspectRatio, `${expected.w} / ${expected.h}`);
+    assert.equal(svg.style.height, "auto");
+    assert.equal(svg.style.aspectRatio, "1309 / 70");
+    assert.equal(svg.getAttribute("preserveAspectRatio"), "xMidYMid meet");
+  });
+
+  it("does not rewrite a shallow origin even when painted bbox looks like leftover slack", () => {
+    // Old crop path: origin 1309×70, painted 1280×54 → viewBoxNeedsCrop
+    // true → rewrite. That is the #19-after regression and must not happen.
+    const nodes = [{ getBBox: () => ({ x: 10, y: 10, width: 1200, height: 40 }) }];
+    const svg = mockSvg({
+      viewBox: "0 0 1309 70",
+      bbox: { x: 0, y: 0, width: 1309, height: 70 },
+      nodes,
+    });
+    assert.equal(
+      viewBoxNeedsCrop({ x: 0, y: 0, w: 1309, h: 70 }, { x: 10, y: 10, w: 1200, h: 40 }),
+      true,
+      "helper still sees slack — fit must ignore it on a shallow origin",
+    );
+    fitMermaidSvg(svg, 720);
+    assert.equal(svg.getAttribute("viewBox"), "0 0 1309 70");
+    assert.equal(svg.getAttribute("width"), "100%");
+    assert.equal(svg.style.aspectRatio, "1309 / 70");
+  });
+
+  it("restores mermaid's origin if a previous crop already rewrote a shallow viewBox", () => {
+    const svg = mockSvg({
+      viewBox: "-12 -200 800 400",
+      bbox: { x: -12, y: -200, width: 800, height: 400 },
+      nodes: [{ getBBox: () => ({ x: 0, y: 0, width: 800, height: 400 }) }],
+    });
+    svg.setAttribute(MERMAID_ORIGIN_VIEWBOX, "0 0 1309 70");
+    fitMermaidSvg(svg, 720);
+    assert.equal(svg.getAttribute("viewBox"), "0 0 1309 70");
+    assert.equal(svg.style.aspectRatio, "1309 / 70");
+    assert.equal(svg.getAttribute("width"), "100%");
+  });
+
+  it("ignores a poisoned painted union on a shallow LR (old crop must not run)", () => {
+    const nodes = [{ getBBox: () => ({ x: -811, y: -326, width: 1330, height: 54 }) }];
+    const svg = mockSvg({
+      viewBox: "0 0 1309 70",
+      bbox: { x: 0, y: 0, width: 1309, height: 70 },
+      nodes,
+    });
+    fitMermaidSvg(svg, 720);
+    assert.equal(svg.getAttribute("viewBox"), "0 0 1309 70");
+    assert.equal(svg.getAttribute("width"), "100%");
+  });
+
+  it("does not crop a shallow strip from translated node bboxes (old CTM crop)", () => {
+    const nodes = [80, 320, 560].map((tx) => ({
+      getBBox: () => ({ x: -70, y: -27, width: 140, height: 54 }),
+      getCTM: () => translateCtm(tx, 40),
+    }));
+    const svg = mockSvg({
+      viewBox: "0 0 1309 70",
+      bbox: { x: 0, y: 0, width: 1309, height: 70 },
+      nodes,
+    });
+    svg.getScreenCTM = () => identityCtm();
+    fitMermaidSvg(svg, 720);
+    assert.equal(svg.getAttribute("viewBox"), "0 0 1309 70");
+    assert.equal(svg.getAttribute("width"), "100%");
+    assert.equal(svg.style.aspectRatio, "1309 / 70");
   });
 
   it("uses natural width when a deep ultra-wide chart would crush", () => {
@@ -258,7 +310,30 @@ describe("fitMermaidSvg", () => {
     assert.equal(svg.style.maxWidth, "none");
   });
 
-  it("does not lock a one-node local box onto mermaid's wide canvas", () => {
+  it("crops leftover slack on a deep sequence leftover canvas", () => {
+    const nodes = [
+      {
+        getBBox: () => ({ x: 20, y: 30, width: 1500, height: 700 }),
+      },
+    ];
+    const svg = mockSvg({
+      viewBox: "0 0 1600 900",
+      bbox: { x: 0, y: 0, width: 1600, height: 900 },
+      nodes,
+    });
+    const fitted = fitMermaidSvg(svg, 720);
+    assert.equal(fitted, true);
+    const next = parseViewBoxAttr(svg.getAttribute("viewBox"));
+    const expected = paddedContentBox({ x: 20, y: 30, w: 1500, h: 700 });
+    assert.ok(next);
+    assert.equal(next.w, expected.w);
+    assert.equal(next.h, expected.h);
+    assert.ok(next.h > MERMAID_SHALLOW_STRIP_MAX_HEIGHT);
+    assert.equal(svg.getAttribute("width"), "100%");
+    assert.equal(svg.style.aspectRatio, `${expected.w} / ${expected.h}`);
+  });
+
+  it("does not lock a one-node local box onto a deep mermaid canvas", () => {
     const nodes = [{ getBBox: () => ({ x: -70, y: -27, width: 140, height: 54 }) }];
     const svg = mockSvg({
       viewBox: "0 0 1400 420",
@@ -269,65 +344,6 @@ describe("fitMermaidSvg", () => {
     assert.equal(fitted, false);
     assert.equal(svg.getAttribute("viewBox"), "0 0 1400 420");
     assert.equal(svg.getAttribute(MERMAID_ORIGIN_VIEWBOX), "0 0 1400 420");
-  });
-
-  it("maps local node bboxes through translate CTM so an LR chain is not one box", () => {
-    const nodes = [80, 320, 560].map((tx) => ({
-      getBBox: () => ({ x: -70, y: -27, width: 140, height: 54 }),
-      getCTM: () => translateCtm(tx, 40),
-    }));
-    const svg = mockSvg({
-      viewBox: "0 0 800 400",
-      bbox: { x: 0, y: 0, width: 800, height: 400 },
-      nodes,
-    });
-    svg.getScreenCTM = () => identityCtm();
-    const fitted = fitMermaidSvg(svg, 720);
-    assert.equal(fitted, true);
-    const next = parseViewBoxAttr(svg.getAttribute("viewBox"));
-    assert.ok(next);
-    assert.ok(next.w > 600, "chain width must include every translated node");
-    assert.ok(next.h < 120, "must crop mermaid's tall canvas");
-    assert.equal(svg.style.aspectRatio, `${next.w} / ${next.h}`);
-  });
-
-  it("maps mermaid translate() attributes (viewBox-stable, unlike getCTM)", () => {
-    const svg = mockSvg({
-      viewBox: "0 0 800 400",
-      bbox: { x: 0, y: 0, width: 800, height: 400 },
-      nodes: [],
-    });
-    const nodes = [80, 320, 560].map((tx) => ({
-      getBBox: () => ({ x: -70, y: -27, width: 140, height: 54 }),
-      getAttribute(name) {
-        return name === "transform" ? `translate(${tx}, 40)` : null;
-      },
-      parentElement: svg,
-    }));
-    svg.querySelectorAll = () => nodes;
-    const fitted = fitMermaidSvg(svg, 720);
-    assert.equal(fitted, true);
-    const next = parseViewBoxAttr(svg.getAttribute("viewBox"));
-    assert.ok(next);
-    assert.ok(next.w > 600);
-    assert.ok(next.y > -80 && next.y < 40, "must stay in SVG user space, not a getCTM-shifted y");
-    assert.ok(next.h < 120);
-  });
-
-  it("snaps a poisoned off-canvas crop back onto mermaid's origin", () => {
-    const nodes = [{ getBBox: () => ({ x: -811, y: -326, width: 1330, height: 54 }) }];
-    const svg = mockSvg({
-      viewBox: "0 0 1400 420",
-      bbox: { x: 0, y: 0, width: 1400, height: 420 },
-      nodes,
-    });
-    fitMermaidSvg(svg, 720);
-    const next = parseViewBoxAttr(svg.getAttribute("viewBox"));
-    assert.ok(next);
-    assert.equal(next.x, 0);
-    assert.equal(next.y, 0);
-    assert.ok(next.w > 1200);
-    assert.ok(next.h < 120);
   });
 });
 

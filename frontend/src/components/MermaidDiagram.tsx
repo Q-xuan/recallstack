@@ -102,8 +102,8 @@ export default function MermaidDiagram({ code }: Props) {
       const width = container.clientWidth;
       if (!force && !shouldRefitForResize(lastWidth, width)) return;
       lastWidth = width;
-      // First layout often reports the tall mermaid canvas; retry after
-      // foreignObject / font metrics settle so a shallow LR chart can crop.
+      // Deep charts may need a later measure after fonts settle. Shallow LR
+      // keeps mermaid's own viewBox — retries must not crop that canvas.
       fitMermaidSvg(el, width);
     };
 
