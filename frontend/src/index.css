@@ -1833,12 +1833,29 @@ html[lang="zh-CN"] .rs-wiki-nav-group {
   overflow-x: auto;
   overflow-y: hidden;
   line-height: 0;
+  /* Default OS overlay bars are ~15px and sit on the nodes of a shallow
+     LR strip. Keep a hairline only for the rare deep ultra-wide chart. */
+  scrollbar-width: thin;
+  scrollbar-color: var(--rs-line-strong) transparent;
+}
+
+.rs-diagram-body::-webkit-scrollbar {
+  height: 4px;
+}
+
+.rs-diagram-body::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.rs-diagram-body::-webkit-scrollbar-thumb {
+  background: var(--rs-line-strong);
+  border-radius: 999px;
 }
 
 .rs-diagram-body svg {
   display: block;
-  /* Width comes from fitMermaidSvg (100% or natural). A CSS 100% lock
-     would shrink a wide LR chain below readable height. */
+  /* Width comes from fitMermaidSvg (column 100% for shallow LR; natural
+     only for deep ultra-wide charts). Do not lock 100% here. */
   height: auto;
   vertical-align: top;
 }
