@@ -47,10 +47,17 @@ const cssSrc = readFileSync(
 );
 
 describe("diagram CSS does not fight mermaidShouldScroll", () => {
-  it("does not lock svg width to 100% (wide LR chains must keep natural width)", () => {
+  it("does not lock svg width to 100% (fitMermaidSvg sets 100% or natural)", () => {
     const block = cssSrc.match(/\.rs-diagram-body svg \{[\s\S]*?\}/);
     assert.ok(block, "expected .rs-diagram-body svg rule");
     assert.doesNotMatch(block[0], /width:\s*100%/);
     assert.doesNotMatch(block[0], /max-width:\s*100%/);
+  });
+
+  it("does not paint a fat overlay scrollbar over a shallow LR strip", () => {
+    const block = cssSrc.match(/\.rs-diagram-body \{[\s\S]*?\n\}/);
+    assert.ok(block, "expected .rs-diagram-body rule");
+    assert.match(block[0], /scrollbar-width:\s*(thin|none)/);
+    assert.match(cssSrc, /\.rs-diagram-body::-webkit-scrollbar \{[\s\S]*?height:\s*4px/);
   });
 });

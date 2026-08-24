@@ -15,8 +15,22 @@
 
 const SVG_OPEN_RE = /<svg\b([^>]*)>/i;
 
-/** Shortest inline height (px) we still treat as readable after shrinking. */
-export const MERMAID_MIN_READABLE_HEIGHT = 72;
+/**
+ * After shrink, shorter than this means a *deep* chart's ink is unusable.
+ * 72 was far too high: a 7-node Chinese flowchart LR (~1310×70) scaled to a
+ * 730px article column is ~39px tall — still a readable glance, which is
+ * what DeepWiki does. The zoom lightbox is for labels.
+ */
+export const MERMAID_MIN_READABLE_HEIGHT = 24;
+
+/**
+ * One-row architecture / call-path strips (flowchart LR). Always fill the
+ * article column; never open a horizontal gutter that hides the right nodes.
+ */
+export const MERMAID_SHALLOW_STRIP_MAX_HEIGHT = 160;
+
+/** Deep sequence / giant graph this much wider than the column may scroll. */
+export const MERMAID_ULTRA_WIDE_RATIO = 3.2;
 
 export const VIEWBOX_PAD = 12;
 
@@ -134,8 +148,14 @@ export function mermaidShouldScroll(
   minReadable = MERMAID_MIN_READABLE_HEIGHT,
 ): boolean {
   const column = Math.max(0, containerWidth);
-  const scaledHeight = boxW > 0 && column > 0 ? boxH * (column / boxW) : boxH;
-  return boxW > column && column > 0 && scaledHeight < minReadable;
+  if (!(boxW > column && column > 0)) return false;
+  const scaledHeight = boxH * (column / boxW);
+
+  // Shallow flowchart LR (CLI 启动器 → … → Web 应用壳): fill 100%.
+  // A fat overflow-x bar covering the strip is worse than small type.
+  if (boxH <= MERMAID_SHALLOW_STRIP_MAX_HEIGHT) return false;
+
+  return scaledHeight < minReadable || boxW / column >= MERMAID_ULTRA_WIDE_RATIO;
 }
 
 function isFullBleedRect(el: Element, viewBox: MermaidBox): boolean {
@@ -376,8 +396,9 @@ export function measureMermaidContent(svg: SVGSVGElement): MermaidBox | null {
 
 /**
  * Crop leftover viewBox slack and pick a width: fill the article column
- * when the diagram is shallow enough to stay readable; otherwise keep the
- * natural width so a wide/complex chart can scroll instead of shrinking.
+ * for shallow LR strips and any chart that stays usable at column width;
+ * keep natural width only for deep ultra-wide figures (sequence / giant
+ * graph) that would crush when shrunk.
  *
  * Returns true when the size came from painted content (not only the canvas
  * viewBox), so the viewer can retry after fonts / foreignObject layout.

@@ -4,6 +4,8 @@ import { describe, it } from "node:test";
 import {
   MERMAID_MIN_READABLE_HEIGHT,
   MERMAID_ORIGIN_VIEWBOX,
+  MERMAID_SHALLOW_STRIP_MAX_HEIGHT,
+  MERMAID_ULTRA_WIDE_RATIO,
   VIEWBOX_PAD,
   fitMermaidSvg,
   mermaidBoxesOverlap,
@@ -120,13 +122,31 @@ describe("viewBoxNeedsCrop", () => {
 });
 
 describe("mermaidShouldScroll", () => {
-  it("keeps a wide shallow chart at natural width so it can scroll", () => {
-    assert.equal(mermaidShouldScroll(2400, 80, 700), true);
+  it("fills a 7-node Chinese flowchart LR instead of opening a gutter", () => {
+    // CLI 启动器 → Bundle 装配 → … → Web 应用壳. Mermaid 11 natural
+    // viewBox is ~1309×70; article column ~730. Old 72px gate treated
+    // 70 * (730/1309) ≈ 39 as "unreadable" and forced overflow-x.
+    const boxW = 1309;
+    const boxH = 70;
+    const column = 730;
+    assert.ok(boxH <= MERMAID_SHALLOW_STRIP_MAX_HEIGHT);
+    assert.ok(boxH * (column / boxW) < 72, "this is the #18 false-positive");
+    assert.equal(mermaidShouldScroll(boxW, boxH, column), false);
   });
 
-  it("fills the column when scaled height stays readable", () => {
+  it("fills a wide shallow strip (zoom is for reading labels)", () => {
+    assert.equal(mermaidShouldScroll(2400, 80, 700), false);
+  });
+
+  it("fills the column when a deep chart stays usable at column width", () => {
     assert.equal(mermaidShouldScroll(1200, 400, 700), false);
     assert.ok(400 * (700 / 1200) >= MERMAID_MIN_READABLE_HEIGHT);
+  });
+
+  it("keeps a deep ultra-wide sequence/graph at natural width so it can scroll", () => {
+    assert.ok(480 > MERMAID_SHALLOW_STRIP_MAX_HEIGHT);
+    assert.ok(3200 / 700 >= MERMAID_ULTRA_WIDE_RATIO);
+    assert.equal(mermaidShouldScroll(3200, 480, 700), true);
   });
 });
 
@@ -196,19 +216,44 @@ describe("fitMermaidSvg", () => {
     assert.equal(svg.style.height, "auto");
   });
 
-  it("uses natural width when a wide chart would shrink below readable height", () => {
+  it("fills a 7-node Chinese LR at column width (no overflow-x gutter)", () => {
     const nodes = [
       {
-        getBBox: () => ({ x: 0, y: 0, width: 2400, height: 72 }),
+        getBBox: () => ({ x: 12, y: 8, width: 1680, height: 62 }),
       },
     ];
     const svg = mockSvg({
-      viewBox: "0 0 2400 72",
-      bbox: { x: 0, y: 0, width: 2400, height: 72 },
+      viewBox: "0 0 1720 400",
+      bbox: { x: 0, y: 0, width: 1720, height: 400 },
       nodes,
     });
-    fitMermaidSvg(svg, 640);
-    const box = paddedContentBox({ x: 0, y: 0, w: 2400, h: 72 });
+    const fitted = fitMermaidSvg(svg, 676);
+    assert.equal(fitted, true);
+    const next = parseViewBoxAttr(svg.getAttribute("viewBox"));
+    const expected = paddedContentBox({ x: 12, y: 8, w: 1680, h: 62 });
+    assert.ok(next);
+    assert.equal(next.w, expected.w);
+    assert.equal(next.h, expected.h);
+    assert.ok(next.h <= MERMAID_SHALLOW_STRIP_MAX_HEIGHT);
+    assert.equal(svg.getAttribute("width"), "100%");
+    assert.equal(svg.style.maxWidth, "100%");
+    assert.equal(svg.style.aspectRatio, `${expected.w} / ${expected.h}`);
+  });
+
+  it("uses natural width when a deep ultra-wide chart would crush", () => {
+    const nodes = [
+      {
+        getBBox: () => ({ x: 0, y: 0, width: 3200, height: 480 }),
+      },
+    ];
+    const svg = mockSvg({
+      viewBox: "0 0 3200 480",
+      bbox: { x: 0, y: 0, width: 3200, height: 480 },
+      nodes,
+    });
+    fitMermaidSvg(svg, 700);
+    const box = paddedContentBox({ x: 0, y: 0, w: 3200, h: 480 });
+    assert.ok(box.h > MERMAID_SHALLOW_STRIP_MAX_HEIGHT);
     assert.equal(svg.getAttribute("width"), String(Math.ceil(box.w)));
     assert.equal(svg.style.maxWidth, "none");
   });
