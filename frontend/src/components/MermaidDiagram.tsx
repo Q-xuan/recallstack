@@ -5,7 +5,7 @@ import { normalizeMermaidSource } from "../lib/markdown";
 import { fitMermaidSvg, shouldRefitForResize, stripMermaidViewportLock } from "../lib/mermaidSvg";
 import { readTheme } from "../lib/theme";
 
-const mermaidSize = { useMaxWidth: false as const };
+const mermaidSize = { useMaxWidth: true as const };
 
 function mermaidConfig(theme: "default" | "dark") {
   return {
@@ -40,7 +40,7 @@ interface Props {
 /**
  * Architecture diagrams are the fastest way to read a codebase's shape, so they
  * get a real viewer: theme-aware, expandable, and sized to the article column
- * instead of mermaid's natural (often tiny) viewport.
+ * from mermaid's own viewBox (never a runtime crop).
  */
 export default function MermaidDiagram({ code }: Props) {
   const t = useT();
@@ -86,9 +86,8 @@ export default function MermaidDiagram({ code }: Props) {
     if (!container || !svg) return;
 
     // React must not own this markup. `dangerouslySetInnerHTML={{ __html: svg }}`
-    // plus `setState(fitted.outerHTML)` re-commits the original tall canvas and
-    // wipes viewBox / aspect-ratio — the "empty shell, graph stuck to the top"
-    // loop (and Vite's ResizeObserver undelivered-notification warning).
+    // plus `setState(fitted.outerHTML)` re-commits and fights in-place sizing
+    // (and Vite's ResizeObserver undelivered-notification warning).
     container.innerHTML = svg;
 
     let cancelled = false;
@@ -102,9 +101,9 @@ export default function MermaidDiagram({ code }: Props) {
       const width = container.clientWidth;
       if (!force && !shouldRefitForResize(lastWidth, width)) return;
       lastWidth = width;
-      // Deep charts may need a later measure after fonts settle. Shallow LR
-      // keeps mermaid's own viewBox — retries must not crop that canvas.
-      fitMermaidSvg(el, width);
+      // Size only (width 100% / height auto / aspect-ratio from the current
+      // viewBox). Never crop or rewrite mermaid's coordinate system.
+      fitMermaidSvg(el);
     };
 
     apply(true);

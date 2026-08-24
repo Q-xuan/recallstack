@@ -1827,37 +1827,19 @@ html[lang="zh-CN"] .rs-wiki-nav-group {
   background: var(--rs-surface-2);
 }
 
-/* Height must follow the SVG. Flex + max-height stretched mermaid's
-   height-less viewport into a 440px empty shell with the graph in the corner. */
+/* Height follows the SVG's viewBox aspect-ratio. Do not stretch a
+   height-less viewport into an empty shell. Default: no scrollbars. */
 .rs-diagram-body {
-  overflow-x: auto;
+  overflow-x: hidden;
   overflow-y: hidden;
   line-height: 0;
-  /* Default OS overlay bars are ~15px and sit on the nodes of a shallow
-     LR strip. Keep a hairline only for the rare deep ultra-wide chart. */
-  scrollbar-width: thin;
-  scrollbar-color: var(--rs-line-strong) transparent;
-}
-
-.rs-diagram-body::-webkit-scrollbar {
-  height: 4px;
-}
-
-.rs-diagram-body::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.rs-diagram-body::-webkit-scrollbar-thumb {
-  background: var(--rs-line-strong);
-  border-radius: 999px;
 }
 
 .rs-diagram-body svg {
   display: block;
-  /* Width / aspect-ratio come from fitMermaidSvg: mermaid's own viewBox
-     for shallow LR (100% wide, no crop); natural width only for deep
-     ultra-wide charts. Do not lock 100% here. */
-  height: auto;
+  width: 100% !important;
+  max-width: 100% !important;
+  height: auto !important;
   vertical-align: top;
 }
 
