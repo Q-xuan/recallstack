@@ -123,12 +123,12 @@ describe("viewBoxNeedsCrop", () => {
 
 describe("mermaidShouldScroll", () => {
   it("fills a 7-node Chinese flowchart LR instead of opening a gutter", () => {
-    // CLI 启动器 → Bundle 装配 → … → Web 应用壳. Cropped + padded ~1700×86
-    // in a 676px article column (760 article − padding). Old 72px gate
-    // treated 86 * (676/1700) ≈ 34 as "unreadable" and forced overflow-x.
-    const boxW = 1700;
-    const boxH = 86;
-    const column = 676;
+    // CLI 启动器 → Bundle 装配 → … → Web 应用壳. Mermaid 11 natural
+    // viewBox is ~1309×70; article column ~730. Old 72px gate treated
+    // 70 * (730/1309) ≈ 39 as "unreadable" and forced overflow-x.
+    const boxW = 1309;
+    const boxH = 70;
+    const column = 730;
     assert.ok(boxH <= MERMAID_SHALLOW_STRIP_MAX_HEIGHT);
     assert.ok(boxH * (column / boxW) < 72, "this is the #18 false-positive");
     assert.equal(mermaidShouldScroll(boxW, boxH, column), false);

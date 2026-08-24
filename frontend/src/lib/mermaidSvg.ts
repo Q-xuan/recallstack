@@ -17,8 +17,8 @@ const SVG_OPEN_RE = /<svg\b([^>]*)>/i;
 
 /**
  * After shrink, shorter than this means a *deep* chart's ink is unusable.
- * 72 was far too high: a 7-node Chinese flowchart LR (~1700×80) scaled to a
- * 676px article column is ~32px tall — still a readable glance, which is
+ * 72 was far too high: a 7-node Chinese flowchart LR (~1310×70) scaled to a
+ * 730px article column is ~39px tall — still a readable glance, which is
  * what DeepWiki does. The zoom lightbox is for labels.
  */
 export const MERMAID_MIN_READABLE_HEIGHT = 24;
