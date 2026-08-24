@@ -223,6 +223,29 @@ describe("fitMermaidSvg", () => {
     assert.ok(next.h < 120, "must crop mermaid's tall canvas");
     assert.equal(svg.style.aspectRatio, `${next.w} / ${next.h}`);
   });
+
+  it("maps mermaid translate() attributes (viewBox-stable, unlike getCTM)", () => {
+    const svg = mockSvg({
+      viewBox: "0 0 800 400",
+      bbox: { x: 0, y: 0, width: 800, height: 400 },
+      nodes: [],
+    });
+    const nodes = [80, 320, 560].map((tx) => ({
+      getBBox: () => ({ x: -70, y: -27, width: 140, height: 54 }),
+      getAttribute(name) {
+        return name === "transform" ? `translate(${tx}, 40)` : null;
+      },
+      parentElement: svg,
+    }));
+    svg.querySelectorAll = () => nodes;
+    const fitted = fitMermaidSvg(svg, 720);
+    assert.equal(fitted, true);
+    const next = parseViewBoxAttr(svg.getAttribute("viewBox"));
+    assert.ok(next);
+    assert.ok(next.w > 600);
+    assert.ok(next.y > -80 && next.y < 40, "must stay in SVG user space, not a getCTM-shifted y");
+    assert.ok(next.h < 120);
+  });
 });
 
 describe("shouldRefitForResize", () => {

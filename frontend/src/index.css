@@ -1837,8 +1837,8 @@ html[lang="zh-CN"] .rs-wiki-nav-group {
 
 .rs-diagram-body svg {
   display: block;
-  width: 100%;
-  max-width: 100%;
+  /* Width comes from fitMermaidSvg (100% or natural). A CSS 100% lock
+     would shrink a wide LR chain below readable height. */
   height: auto;
   vertical-align: top;
 }

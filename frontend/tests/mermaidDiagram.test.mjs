@@ -40,3 +40,17 @@ describe("MermaidDiagram fit persistence", () => {
     assert.match(diagramSrc, /requestAnimationFrame\(\(\) => apply\(false\)\)/);
   });
 });
+
+const cssSrc = readFileSync(
+  join(dirname(fileURLToPath(import.meta.url)), "../src/index.css"),
+  "utf8",
+);
+
+describe("diagram CSS does not fight mermaidShouldScroll", () => {
+  it("does not lock svg width to 100% (wide LR chains must keep natural width)", () => {
+    const block = cssSrc.match(/\.rs-diagram-body svg \{[\s\S]*?\}/);
+    assert.ok(block, "expected .rs-diagram-body svg rule");
+    assert.doesNotMatch(block[0], /width:\s*100%/);
+    assert.doesNotMatch(block[0], /max-width:\s*100%/);
+  });
+});

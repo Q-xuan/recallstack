@@ -176,27 +176,70 @@ function applySvgMatrix(m: SvgMatrix, x: number, y: number): { x: number; y: num
   return { x: m.a * x + m.c * y + m.e, y: m.b * x + m.d * y + m.f };
 }
 
+const TRANSLATE_RE =
+  /translate\(\s*([-+]?\d*\.?\d+(?:e[-+]?\d+)?)\s*(?:[,\s]\s*([-+]?\d*\.?\d+(?:e[-+]?\d+)?))?\s*\)/i;
+const MATRIX_RE =
+  /matrix\(\s*([-+]?\d*\.?\d+(?:e[-+]?\d+)?)[,\s]+([-+]?\d*\.?\d+(?:e[-+]?\d+)?)[,\s]+([-+]?\d*\.?\d+(?:e[-+]?\d+)?)[,\s]+([-+]?\d*\.?\d+(?:e[-+]?\d+)?)[,\s]+([-+]?\d*\.?\d+(?:e[-+]?\d+)?)[,\s]+([-+]?\d*\.?\d+(?:e[-+]?\d+)?)\s*\)/i;
+
+const IDENTITY_MATRIX: SvgMatrix = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
+
+function isIdentityMatrix(m: SvgMatrix): boolean {
+  return m.a === 1 && m.b === 0 && m.c === 0 && m.d === 1 && m.e === 0 && m.f === 0;
+}
+
+export function parseTransformAttr(raw: string | null): SvgMatrix {
+  if (!raw) return { ...IDENTITY_MATRIX };
+  const matrix = MATRIX_RE.exec(raw);
+  if (matrix) {
+    return {
+      a: Number(matrix[1]),
+      b: Number(matrix[2]),
+      c: Number(matrix[3]),
+      d: Number(matrix[4]),
+      e: Number(matrix[5]),
+      f: Number(matrix[6]),
+    };
+  }
+  let acc = { ...IDENTITY_MATRIX };
+  const re = new RegExp(TRANSLATE_RE.source, "gi");
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(raw))) {
+    acc = multiplySvgMatrix(acc, {
+      a: 1,
+      b: 0,
+      c: 0,
+      d: 1,
+      e: Number(match[1]),
+      f: Number(match[2] || 0),
+    });
+  }
+  return acc;
+}
+
+function readTransformAttr(el: Element): string | null {
+  return typeof el.getAttribute === "function" ? el.getAttribute("transform") : null;
+}
+
 /**
- * `SVGGraphicsElement.getBBox()` is local — mermaid nodes sit on
- * `transform="translate(x,y)"`, so a naive union stacks every node at the
- * origin and looks like a single box (~200×80). Map through CTM into the
- * root SVG user space. Mocks without getCTM keep the local box.
+ * Walk `transform` attributes up to the SVG root. This stays in user space
+ * and does not change when we crop viewBox — unlike getCTM(), which bakes
+ * the current viewport in and poisons the next fit.
  */
-export function localBoxInSvgSpace(
-  el: SVGGraphicsElement,
-  svg: SVGSVGElement,
-  box: { x: number; y: number; width: number; height: number },
-): MermaidBox {
-  const elCtm = readMatrix(typeof el.getCTM === "function" ? el.getCTM() : null);
-  const svgCtm = readMatrix(typeof svg.getScreenCTM === "function" ? svg.getScreenCTM() : null);
-  if (!elCtm || !svgCtm) {
-    return { x: box.x, y: box.y, w: box.width, h: box.height };
+export function transformFromAncestors(el: Element, stop: Element): SvgMatrix {
+  const chain: Element[] = [];
+  let cur: Element | null = el;
+  while (cur && cur !== stop) {
+    chain.push(cur);
+    cur = cur.parentElement;
   }
-  const inverse = invertSvgMatrix(svgCtm);
-  if (!inverse) {
-    return { x: box.x, y: box.y, w: box.width, h: box.height };
+  let acc = { ...IDENTITY_MATRIX };
+  for (let i = chain.length - 1; i >= 0; i -= 1) {
+    acc = multiplySvgMatrix(acc, parseTransformAttr(readTransformAttr(chain[i])));
   }
-  const toSvg = multiplySvgMatrix(inverse, elCtm);
+  return acc;
+}
+
+function mapBox(toSvg: SvgMatrix, box: { x: number; y: number; width: number; height: number }): MermaidBox {
   const corners = [
     applySvgMatrix(toSvg, box.x, box.y),
     applySvgMatrix(toSvg, box.x + box.width, box.y),
@@ -211,6 +254,32 @@ export function localBoxInSvgSpace(
     w: Math.max(...xs) - Math.min(...xs),
     h: Math.max(...ys) - Math.min(...ys),
   };
+}
+
+/**
+ * `SVGGraphicsElement.getBBox()` is local — mermaid nodes sit on
+ * `transform="translate(x,y)"`, so a naive union stacks every node at the
+ * origin and looks like a single box (~200×80). Prefer transform attributes
+ * (viewBox-stable); fall back to CTM for mocks / odd SVG.
+ */
+export function localBoxInSvgSpace(
+  el: SVGGraphicsElement,
+  svg: SVGSVGElement,
+  box: { x: number; y: number; width: number; height: number },
+): MermaidBox {
+  const fromAttr = transformFromAncestors(el, svg);
+  if (!isIdentityMatrix(fromAttr)) {
+    return mapBox(fromAttr, box);
+  }
+
+  const elCtm = readMatrix(typeof el.getCTM === "function" ? el.getCTM() : null);
+  const svgCtm = readMatrix(typeof svg.getScreenCTM === "function" ? svg.getScreenCTM() : null);
+  if (elCtm && svgCtm) {
+    const inverse = invertSvgMatrix(svgCtm);
+    if (inverse) return mapBox(multiplySvgMatrix(inverse, elCtm), box);
+  }
+
+  return { x: box.x, y: box.y, w: box.width, h: box.height };
 }
 
 function unionGraphicsBox(nodes: ArrayLike<Element>, svg: SVGSVGElement): MermaidBox | null {
