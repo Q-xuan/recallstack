@@ -8,6 +8,7 @@ import {
   mermaidShouldScroll,
   paddedContentBox,
   parseViewBoxAttr,
+  shouldRefitForResize,
   stripMermaidViewportLock,
   viewBoxNeedsCrop,
 } from "../src/lib/mermaidSvg.ts";
@@ -152,5 +153,20 @@ describe("fitMermaidSvg", () => {
     const box = paddedContentBox({ x: 0, y: 0, w: 2400, h: 72 });
     assert.equal(svg.getAttribute("width"), String(Math.ceil(box.w)));
     assert.equal(svg.style.maxWidth, "none");
+  });
+});
+
+describe("shouldRefitForResize", () => {
+  it("skips when only figure height changed (same column width)", () => {
+    assert.equal(shouldRefitForResize(720, 720), false);
+  });
+
+  it("refits when the article column width changes", () => {
+    assert.equal(shouldRefitForResize(720, 640), true);
+  });
+
+  it("skips a zero-width container that has not laid out yet", () => {
+    assert.equal(shouldRefitForResize(-1, 0), false);
+    assert.equal(shouldRefitForResize(0, 0), false);
   });
 });

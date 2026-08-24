@@ -231,3 +231,13 @@ export function fitMermaidSvg(svg: SVGSVGElement, containerWidth: number): boole
 
   return fromContent;
 }
+
+/**
+ * ResizeObserver also fires when our own crop changes figure height.
+ * Re-fit only when the article column width actually changed; otherwise
+ * the callback fights the layout and browsers log
+ * "ResizeObserver loop completed with undelivered notifications."
+ */
+export function shouldRefitForResize(lastWidth: number, nextWidth: number): boolean {
+  return nextWidth > 0 && nextWidth !== lastWidth;
+}
