@@ -39,6 +39,11 @@ describe("MermaidDiagram fit persistence", () => {
     assert.match(diagramSrc, /ResizeObserver\(\(\) => \{/);
     assert.match(diagramSrc, /requestAnimationFrame\(\(\) => apply\(false\)\)/);
   });
+
+  it("retries must not crop a shallow LR mermaid canvas", () => {
+    assert.match(diagramSrc, /keeps mermaid's own viewBox/);
+    assert.doesNotMatch(diagramSrc, /so a shallow LR chart can crop/);
+  });
 });
 
 const cssSrc = readFileSync(

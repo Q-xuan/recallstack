@@ -1854,8 +1854,9 @@ html[lang="zh-CN"] .rs-wiki-nav-group {
 
 .rs-diagram-body svg {
   display: block;
-  /* Width comes from fitMermaidSvg (column 100% for shallow LR; natural
-     only for deep ultra-wide charts). Do not lock 100% here. */
+  /* Width / aspect-ratio come from fitMermaidSvg: mermaid's own viewBox
+     for shallow LR (100% wide, no crop); natural width only for deep
+     ultra-wide charts. Do not lock 100% here. */
   height: auto;
   vertical-align: top;
 }
