@@ -1,0 +1,176 @@
+[
+  {
+    "name": "系统架构 7 节点",
+    "source": "flowchart LR\n  s0[\"CLI 启动器\"] --> s1[\"Bundle 装配\"] --> s2[\"Boot/Cordis\"] --> s3[\"ACP 协议层\"] --> s4[\"API 网关\"] --> s5[\"Client 运行时\"] --> s6[\"Web 应用壳\"]",
+    "nativeViewBox": {
+      "raw": "0 0 1290.578125 70",
+      "x": 0,
+      "y": 0,
+      "w": 1290.578125,
+      "h": 70
+    },
+    "viewBoxAfterStrip": {
+      "raw": "0 0 1290.578125 70",
+      "x": 0,
+      "y": 0,
+      "w": 1290.578125,
+      "h": 70
+    },
+    "viewBoxAfterFit": {
+      "raw": "0 0 1290.578125 70",
+      "x": 0,
+      "y": 0,
+      "w": 1290.578125,
+      "h": 70
+    },
+    "fitWidth": "100%",
+    "fitMaxWidth": "100%",
+    "fitHeight": "auto",
+    "fitAspectRatio": "1290.578125 / 70",
+    "preserveAspectRatio": "xMidYMid meet",
+    "columnPx": 730,
+    "scaledHeightPx": 39.59,
+    "measured": {
+      "viewBox": "0 0 1290.578125 70",
+      "svgWidth": 730,
+      "svgHeight": 39.6,
+      "nodeCount": 7,
+      "nodes": [
+        {
+          "label": "CLI 启动器",
+          "left": 12.5,
+          "top": 12.5,
+          "width": 77.9,
+          "height": 30.5,
+          "fullyVisible": true
+        },
+        {
+          "label": "Bundle 装配",
+          "left": 118.7,
+          "top": 12.5,
+          "width": 80.4,
+          "height": 30.5,
+          "fullyVisible": true
+        },
+        {
+          "label": "Boot/Cordis",
+          "left": 227.5,
+          "top": 12.5,
+          "width": 78.2,
+          "height": 30.5,
+          "fullyVisible": true
+        },
+        {
+          "label": "ACP 协议层",
+          "left": 333.9,
+          "top": 12.5,
+          "width": 80.6,
+          "height": 30.5,
+          "fullyVisible": true
+        },
+        {
+          "label": "API 网关",
+          "left": 442.8,
+          "top": 12.5,
+          "width": 68.9,
+          "height": 30.5,
+          "fullyVisible": true
+        },
+        {
+          "label": "Client 运行时",
+          "left": 540,
+          "top": 12.5,
+          "width": 85.5,
+          "height": 30.5,
+          "fullyVisible": true
+        },
+        {
+          "label": "Web 应用壳",
+          "left": 653.8,
+          "top": 12.5,
+          "width": 79.7,
+          "height": 30.5,
+          "fullyVisible": true
+        }
+      ],
+      "missingLabels": [],
+      "slackPx": {
+        "left": 4.5,
+        "right": 4.5,
+        "top": 4.5,
+        "bottom": 4.6
+      }
+    }
+  },
+  {
+    "name": "Capability Seam 3 节点",
+    "source": "flowchart LR\n  A[\"Service Definition\"] --> B[\"Provider\"] --> C[\"Consumer\"]",
+    "nativeViewBox": {
+      "raw": "0 0 534.640625 70",
+      "x": 0,
+      "y": 0,
+      "w": 534.640625,
+      "h": 70
+    },
+    "viewBoxAfterStrip": {
+      "raw": "0 0 534.640625 70",
+      "x": 0,
+      "y": 0,
+      "w": 534.640625,
+      "h": 70
+    },
+    "viewBoxAfterFit": {
+      "raw": "0 0 534.640625 70",
+      "x": 0,
+      "y": 0,
+      "w": 534.640625,
+      "h": 70
+    },
+    "fitWidth": "100%",
+    "fitMaxWidth": "100%",
+    "fitHeight": "auto",
+    "fitAspectRatio": "534.640625 / 70",
+    "preserveAspectRatio": "xMidYMid meet",
+    "columnPx": 730,
+    "scaledHeightPx": 95.58,
+    "measured": {
+      "viewBox": "0 0 534.640625 70",
+      "svgWidth": 730,
+      "svgHeight": 95.6,
+      "nodeCount": 3,
+      "nodes": [
+        {
+          "label": "Service Definition",
+          "left": 18.9,
+          "top": 18.9,
+          "width": 242.7,
+          "height": 73.7,
+          "fullyVisible": true
+        },
+        {
+          "label": "Provider",
+          "left": 329.9,
+          "top": 18.9,
+          "width": 157.2,
+          "height": 73.7,
+          "fullyVisible": true
+        },
+        {
+          "label": "Consumer",
+          "left": 555.3,
+          "top": 18.9,
+          "width": 171.7,
+          "height": 73.7,
+          "fullyVisible": true
+        }
+      ],
+      "missingLabels": [],
+      "slackPx": {
+        "left": 10.9,
+        "right": 11,
+        "top": 10.9,
+        "bottom": 11
+      }
+    }
+  }
+]

@@ -20,12 +20,12 @@ describe("MermaidDiagram fit persistence", () => {
     );
   });
 
-  it("does not setState from the fit path (that reset wiped viewBox / aspect-ratio)", () => {
+  it("does not setState from the fit path", () => {
     assert.doesNotMatch(diagramSrc, /setLightboxSvg\(/);
     const applyBlock = diagramSrc.match(/const apply = \(force: boolean\) => \{[\s\S]*?\n    \};/);
     assert.ok(applyBlock, "expected apply(force) helper");
     assert.doesNotMatch(applyBlock[0], /set[A-Z]\w+\(/);
-    assert.match(applyBlock[0], /fitMermaidSvg\(el,\s*width\)/);
+    assert.match(applyBlock[0], /fitMermaidSvg\(el\)/);
   });
 
   it("reads the live fitted svg when opening the lightbox", () => {
@@ -40,9 +40,9 @@ describe("MermaidDiagram fit persistence", () => {
     assert.match(diagramSrc, /requestAnimationFrame\(\(\) => apply\(false\)\)/);
   });
 
-  it("retries must not crop a shallow LR mermaid canvas", () => {
-    assert.match(diagramSrc, /keeps mermaid's own viewBox/);
-    assert.doesNotMatch(diagramSrc, /so a shallow LR chart can crop/);
+  it("asks mermaid to useMaxWidth instead of measuring a crop", () => {
+    assert.match(diagramSrc, /useMaxWidth:\s*true/);
+    assert.doesNotMatch(diagramSrc, /useMaxWidth:\s*false/);
   });
 });
 
@@ -51,18 +51,20 @@ const cssSrc = readFileSync(
   "utf8",
 );
 
-describe("diagram CSS does not fight mermaidShouldScroll", () => {
-  it("does not lock svg width to 100% (fitMermaidSvg sets 100% or natural)", () => {
+describe("diagram CSS forces column fit without scrollbars", () => {
+  it("locks svg to width 100% / height auto", () => {
     const block = cssSrc.match(/\.rs-diagram-body svg \{[\s\S]*?\}/);
     assert.ok(block, "expected .rs-diagram-body svg rule");
-    assert.doesNotMatch(block[0], /width:\s*100%/);
-    assert.doesNotMatch(block[0], /max-width:\s*100%/);
+    assert.match(block[0], /width:\s*100%\s*!important/);
+    assert.match(block[0], /max-width:\s*100%\s*!important/);
+    assert.match(block[0], /height:\s*auto\s*!important/);
+    assert.match(block[0], /display:\s*block/);
   });
 
-  it("does not paint a fat overlay scrollbar over a shallow LR strip", () => {
+  it("hides overflow so a shallow LR strip has no fat gutter", () => {
     const block = cssSrc.match(/\.rs-diagram-body \{[\s\S]*?\n\}/);
     assert.ok(block, "expected .rs-diagram-body rule");
-    assert.match(block[0], /scrollbar-width:\s*(thin|none)/);
-    assert.match(cssSrc, /\.rs-diagram-body::-webkit-scrollbar \{[\s\S]*?height:\s*4px/);
+    assert.match(block[0], /overflow-x:\s*hidden/);
+    assert.match(block[0], /overflow-y:\s*hidden/);
   });
 });
